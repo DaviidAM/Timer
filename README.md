@@ -2,6 +2,10 @@
 
 Interactive countdown timer configurable through the URL, e.g. `/?t=25m&title=Focus&sound=chime&autostart=1`.
 
+<p align="center">
+  <img src="screenshot.jpg" alt="Timer application screenshot">
+</p>
+
 - `t` / `time`: duration (`90`, `5m`, `1h30m15s`, `05:00`, `1:30:00`)
 - `title`: optional label
 - `sound`: `beep` (default), `chime`, `bell`, `alarm`, `melody`, `long-chime`, `fanfare`, `long-alarm`, `celebration`, `none`
