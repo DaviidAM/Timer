@@ -1,0 +1,231 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Timer</title>
+<style>
+  :root { color-scheme: dark; }
+  * { box-sizing: border-box; }
+  body { margin: 0; min-height: 100vh; display: grid; place-items: center; font-family: system-ui, sans-serif; background: #111827; color: #f9fafb; }
+  main { width: min(92vw, 560px); text-align: center; }
+  h1 { font-size: 1.2rem; font-weight: 500; color: #9ca3af; min-height: 1.5em; }
+  #display { font-size: clamp(3rem, 18vw, 6.5rem); font-variant-numeric: tabular-nums; font-weight: 700; margin: .2em 0; }
+  body.done #display { color: #f87171; animation: blink 1s steps(2) infinite; }
+  body.running #display { color: #34d399; }
+  @keyframes blink { 50% { opacity: .3; } }
+  .row { display: flex; gap: .5rem; justify-content: center; flex-wrap: wrap; margin: 1rem 0; }
+  button { padding: .6rem 1.2rem; font-size: 1rem; border: 0; border-radius: .5rem; background: #374151; color: inherit; cursor: pointer; }
+  button.primary { background: #2563eb; }
+  button:hover { filter: brightness(1.15); }
+  input, select { padding: .5rem; font-size: 1rem; border-radius: .5rem; border: 1px solid #374151; background: #1f2937; color: inherit; }
+  input[type=number] { width: 5rem; }
+  label { display: flex; align-items: center; gap: .3rem; }
+  fieldset { border: 1px solid #374151; border-radius: .75rem; margin-top: 1.5rem; padding: 1rem; }
+  legend { color: #9ca3af; padding: 0 .5rem; }
+  #link { width: 100%; }
+  #copied { color: #34d399; min-height: 1.2em; font-size: .9rem; }
+</style>
+</head>
+<body>
+<main>
+  <h1 id="title"></h1>
+  <div id="display" role="timer" aria-live="off">00:00</div>
+  <div class="row">
+    <button id="toggle" class="primary">Start</button>
+    <button id="reset">Reset</button>
+  </div>
+
+  <fieldset>
+    <legend>Configure</legend>
+    <div class="row">
+      <label><input id="h" type="number" min="0" value="0">h</label>
+      <label><input id="m" type="number" min="0" value="5">m</label>
+      <label><input id="s" type="number" min="0" value="0">s</label>
+    </div>
+    <div class="row"><input id="name" type="text" placeholder="Title (optional)" maxlength="80"></div>
+    <div class="row">
+      <label>Sound
+        <select id="sound">
+          <option value="beep">Beep</option>
+          <option value="chime">Chime</option>
+          <option value="bell">Bell</option>
+          <option value="alarm">Alarm</option>
+          <option value="melody">Melody</option>
+          <option value="long-chime">Long chime</option>
+          <option value="fanfare">Fanfare</option>
+          <option value="long-alarm">Long alarm</option>
+          <option value="celebration">Celebration</option>
+          <option value="none">Silent</option>
+        </select>
+      </label>
+      <button id="preview" type="button">Preview</button>
+    </div>
+    <div class="row"><label><input id="auto" type="checkbox"> Start automatically when the link opens</label></div>
+    <div class="row">
+      <input id="link" type="text" readonly aria-label="Shareable link">
+    </div>
+    <div class="row"><button id="copy">Copy link</button></div>
+    <div id="copied"></div>
+  </fieldset>
+</main>
+
+<script>
+"use strict";
+const MAX_SECONDS = 99 * 3600 + 59 * 60 + 59;
+const $ = (id) => document.getElementById(id);
+
+// Accepts "90", "5m", "1h30m", "1h 30m 15s", "05:00", "1:30:00" (plain number = seconds).
+function parseDuration(raw) {
+  if (raw == null) return null;
+  const v = raw.trim().toLowerCase().replace(/\s+/g, "");
+  let total = null;
+  if (/^\d+$/.test(v)) total = Number(v);
+  else if (/^\d+(:\d+){1,2}$/.test(v)) {
+    const p = v.split(":").map(Number);
+    total = p.length === 2 ? p[0] * 60 + p[1] : p[0] * 3600 + p[1] * 60 + p[2];
+  } else if (/^(\d+h)?(\d+m)?(\d+s)?$/.test(v) && v) {
+    const [, h = 0, m = 0, s = 0] = v.match(/^(?:(\d+)h)?(?:(\d+)m)?(?:(\d+)s)?$/);
+    total = Number(h) * 3600 + Number(m) * 60 + Number(s);
+  }
+  return total == null ? null : Math.min(total, MAX_SECONDS);
+}
+
+function format(sec) {
+  const h = Math.floor(sec / 3600), m = Math.floor(sec % 3600 / 60), s = sec % 60;
+  const p = (n) => String(n).padStart(2, "0");
+  return h ? `${p(h)}:${p(m)}:${p(s)}` : `${p(m)}:${p(s)}`;
+}
+
+function formatParam(sec) {
+  const h = Math.floor(sec / 3600), m = Math.floor(sec % 3600 / 60), s = sec % 60;
+  return (h ? h + "h" : "") + (m ? m + "m" : "") + (s || !sec ? s + "s" : "");
+}
+
+let total = 300, remaining = 300, endAt = null, tick = null;
+
+function render() {
+  $("display").textContent = format(remaining);
+  document.body.classList.toggle("running", endAt !== null);
+  document.body.classList.toggle("done", remaining === 0 && endAt === null);
+  $("toggle").textContent = endAt !== null ? "Pause" : "Start";
+  const t = $("name").value.trim();
+  $("title").textContent = t;
+  document.title = (endAt !== null || remaining !== total ? format(remaining) + " · " : "") + (t || "Timer");
+}
+
+function start() {
+  if (remaining <= 0) remaining = total;
+  endAt = Date.now() + remaining * 1000;
+  tick = setInterval(update, 200);
+  render();
+}
+
+function pause() {
+  clearInterval(tick);
+  endAt = null;
+  render();
+}
+
+function update() {
+  remaining = Math.max(0, Math.ceil((endAt - Date.now()) / 1000));
+  if (remaining === 0) { pause(); beep(); return; }
+  render();
+}
+
+// Each sound is a list of [frequency Hz, start s, duration s, waveform].
+const SOUNDS = {
+  beep: [[880, 0, .15, "sine"], [880, .3, .15, "sine"], [880, .6, .15, "sine"]],
+  chime: [[1047, 0, .6, "sine"], [1319, .25, .6, "sine"], [1568, .5, .9, "sine"]],
+  bell: [[659, 0, 1.5, "triangle"], [988, 0, 1.5, "triangle"], [659, 1.2, 1.5, "triangle"], [988, 1.2, 1.5, "triangle"]],
+  alarm: Array.from({ length: 8 }, (_, i) => [i % 2 ? 660 : 990, i * .2, .18, "square"]),
+  melody: [[523, 0, .2, "sine"], [659, .2, .2, "sine"], [784, .4, .2, "sine"], [1047, .6, .5, "sine"]],
+  "long-chime": [1047, 1319, 1568, 1319, 1047, 784, 1047, 1319].map((freq, i) => [freq, i * .45, .7, "sine"]),
+  fanfare: [523, 659, 784, 1047, 784, 1047, 1319, 1047, 1319, 1568].map((freq, i) => [freq, i * .35, .5, "triangle"]),
+  "long-alarm": Array.from({ length: 16 }, (_, i) => [i % 2 ? 660 : 990, i * .3, .24, "square"]),
+  celebration: [784, 988, 1175, 1568, 1175, 1568, 1760, 1568, 1319, 1568].map((freq, i) => [freq, i * .4, .55, "sine"]),
+  none: [],
+};
+
+function playSound(name) {
+  try {
+    const ctx = new AudioContext();
+    (SOUNDS[name] || []).forEach(([freq, at, dur, type]) => {
+      const o = ctx.createOscillator(), g = ctx.createGain();
+      o.type = type;
+      o.frequency.value = freq;
+      o.connect(g);
+      g.connect(ctx.destination);
+      const t0 = ctx.currentTime + at;
+      g.gain.setValueAtTime(0.0001, t0);
+      g.gain.exponentialRampToValueAtTime(type === "square" ? 0.15 : 0.4, t0 + 0.02);
+      g.gain.exponentialRampToValueAtTime(0.0001, t0 + dur);
+      o.start(t0);
+      o.stop(t0 + dur + 0.05);
+    });
+  } catch (_) { /* audio unavailable or blocked */ }
+}
+
+const beep = () => playSound($("sound").value);
+
+function readConfig() {
+  const n = (id) => Math.max(0, parseInt($(id).value, 10) || 0);
+  return Math.min(n("h") * 3600 + n("m") * 60 + n("s"), MAX_SECONDS);
+}
+
+function writeConfig(sec) {
+  $("h").value = Math.floor(sec / 3600);
+  $("m").value = Math.floor(sec % 3600 / 60);
+  $("s").value = sec % 60;
+}
+
+function buildUrl() {
+  const u = new URL(location.href);
+  u.search = "";
+  u.hash = "";
+  u.searchParams.set("t", formatParam(total));
+  const name = $("name").value.trim();
+  if (name) u.searchParams.set("title", name);
+  if ($("sound").value !== "beep") u.searchParams.set("sound", $("sound").value);
+  if ($("auto").checked) u.searchParams.set("autostart", "1");
+  return u.toString();
+}
+
+function applyConfig() {
+  pause();
+  total = remaining = readConfig();
+  $("link").value = buildUrl();
+  history.replaceState(null, "", buildUrl().replace(location.origin, ""));
+  render();
+}
+
+["h", "m", "s", "name", "auto"].forEach((id) => $(id).addEventListener("input", applyConfig));
+$("sound").addEventListener("change", applyConfig);
+$("toggle").addEventListener("click", () => (endAt !== null ? pause() : start()));
+$("reset").addEventListener("click", () => { pause(); remaining = total; render(); });
+$("preview").addEventListener("click", beep);
+$("copy").addEventListener("click", async () => {
+  try { await navigator.clipboard.writeText($("link").value); }
+  catch (_) { $("link").select(); document.execCommand("copy"); }
+  $("copied").textContent = "Link copied!";
+  setTimeout(() => ($("copied").textContent = ""), 1500);
+});
+document.addEventListener("keydown", (e) => {
+  if (e.code === "Space" && e.target === document.body) { e.preventDefault(); $("toggle").click(); }
+});
+
+// Initialize from URL: ?t=5m30s&title=Focus&autostart=1
+const params = new URLSearchParams(location.search);
+const initial = parseDuration(params.get("t") ?? params.get("time"));
+if (initial !== null) total = remaining = initial;
+$("name").value = (params.get("title") || "").slice(0, 80);
+$("auto").checked = ["1", "true", "yes"].includes((params.get("autostart") || "").toLowerCase());
+const sound = (params.get("sound") || "").toLowerCase();
+if (sound in SOUNDS) $("sound").value = sound;
+writeConfig(total);
+$("link").value = buildUrl();
+render();
+if ($("auto").checked && total > 0) start();
+</script>
+</body>
+</html>
